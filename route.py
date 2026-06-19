@@ -124,6 +124,7 @@ def batch_route(input_file: str, output_file: str, net_names: List[str],
                 clearance: float = 0.1,
                 via_size: float = 0.3,
                 via_drill: float = 0.2,
+                existing_vias_only: bool = False,
                 grid_step: float = 0.1,
                 via_cost: int = 50,
                 max_iterations: int = 200000,
@@ -301,7 +302,8 @@ def batch_route(input_file: str, output_file: str, net_names: List[str],
 
     config_kwargs = get_common_config_kwargs(
         track_width=track_width, clearance=clearance, via_size=via_size,
-        via_drill=via_drill, grid_step=grid_step, via_cost=via_cost,
+        via_drill=via_drill, existing_vias_only=existing_vias_only,
+        grid_step=grid_step, via_cost=via_cost,
         layers=layers, max_iterations=max_iterations,
         max_probe_iterations=max_probe_iterations, heuristic_weight=heuristic_weight,
         turn_cost=turn_cost, direction_preference_cost=direction_preference_cost,
@@ -1125,6 +1127,8 @@ For differential pair routing, use route_diff.py:
                         help=f"Via outer diameter in mm (default: {defaults.VIA_SIZE})")
     parser.add_argument("--via-drill", type=float, default=defaults.VIA_DRILL,
                         help=f"Via drill size in mm (default: {defaults.VIA_DRILL})")
+    parser.add_argument("--existing-vias-only", action="store_true",
+                        help="Do not create new vias; only change layers at existing same-net vias or through-hole pads")
 
     # Power net routing options
     parser.add_argument("--power-nets", nargs="*", default=[],
@@ -1395,6 +1399,7 @@ For differential pair routing, use route_diff.py:
                 clearance=args.clearance,
                 via_size=args.via_size,
                 via_drill=args.via_drill,
+                existing_vias_only=args.existing_vias_only,
                 grid_step=args.grid_step,
                 via_cost=args.via_cost,
                 max_iterations=args.max_iterations,

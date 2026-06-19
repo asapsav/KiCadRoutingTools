@@ -52,6 +52,7 @@ pub struct VisualRouter {
     vertical_attraction_bonus: i32,   // Cost reduction for positions aligned with other-layer tracks
     layer_costs: Vec<i32>,  // Per-layer cost multipliers (1000 = 1.0x, 1500 = 1.5x penalty)
     proximity_heuristic_cost: i32,  // Expected proximity cost per grid step (added to heuristic)
+    existing_vias_only: bool,  // If true, layer changes are allowed only at free via positions
     // Search state
     open_set: BinaryHeap<OpenEntry>,
     g_costs: FxHashMap<u64, i32>,
@@ -74,10 +75,11 @@ pub struct VisualRouter {
 #[pymethods]
 impl VisualRouter {
     #[new]
-    #[pyo3(signature = (via_cost, h_weight, turn_cost=None, via_proximity_cost=1, vertical_attraction_radius=0, vertical_attraction_bonus=0, layer_costs=None, proximity_heuristic_cost=0))]
+    #[pyo3(signature = (via_cost, h_weight, turn_cost=None, via_proximity_cost=1, vertical_attraction_radius=0, vertical_attraction_bonus=0, layer_costs=None, proximity_heuristic_cost=0, existing_vias_only=false))]
     pub fn new(via_cost: i32, h_weight: f32, turn_cost: Option<i32>, via_proximity_cost: Option<i32>,
                vertical_attraction_radius: i32, vertical_attraction_bonus: i32,
-               layer_costs: Option<Vec<i32>>, proximity_heuristic_cost: i32) -> Self {
+               layer_costs: Option<Vec<i32>>, proximity_heuristic_cost: i32,
+               existing_vias_only: bool) -> Self {
         Self {
             via_cost,
             h_weight,
@@ -87,6 +89,7 @@ impl VisualRouter {
             vertical_attraction_bonus,
             layer_costs: layer_costs.unwrap_or_default(),
             proximity_heuristic_cost,
+            existing_vias_only,
             open_set: BinaryHeap::new(),
             g_costs: FxHashMap::default(),
             parents: FxHashMap::default(),
@@ -265,7 +268,8 @@ impl VisualRouter {
             }
 
             // Try via to other layers
-            if !obstacles.is_via_blocked(current.gx, current.gy) {
+            if !obstacles.is_via_blocked(current.gx, current.gy)
+                && (!self.existing_vias_only || obstacles.is_free_via(current.gx, current.gy)) {
                 for layer in 0..obstacles.num_layers as u8 {
                     if layer == current.layer {
                         continue;

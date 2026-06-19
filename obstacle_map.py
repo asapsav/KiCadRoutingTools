@@ -95,11 +95,15 @@ def build_base_obstacle_map(pcb_data: PCBData, config: GridRouteConfig,
         via_block_grid = max(1, coord.to_grid_dist_safe(via_block_mm))
         _add_segment_obstacle(obstacles, seg, coord, layer_idx, expansion_grid, via_block_grid)
 
-    # Add vias as obstacles (excluding nets we'll route)
+    # Add vias as obstacles (excluding nets we'll route). In existing-vias-only
+    # mode, net-0 vias are reusable transition candidates, so leave them open
+    # for per-net routing and assign them only if a successful route uses them.
     # Vias span all layers, so use max track width for track blocking
     max_track_width = config.get_max_track_width()
     for via in pcb_data.vias:
         if via.net_id in nets_to_route_set:
+            continue
+        if config.existing_vias_only and via.net_id <= 0:
             continue
         # Compute expansion based on actual via size:
         via_size = via.size if hasattr(via, 'size') and via.size > 0 else config.via_size
@@ -707,6 +711,8 @@ def add_drill_hole_obstacles(obstacles: GridObstacleMap, pcb_data: PCBData,
 
     # Add via drills (excluding nets being routed)
     for via in pcb_data.vias:
+        if config.existing_vias_only and via.net_id <= 0:
+            continue
         if via.net_id not in nets_to_route_set:
             drill_holes.append((via.x, via.y, via.drill))
 
@@ -1159,6 +1165,8 @@ def add_same_net_via_clearance(obstacles: GridObstacleMap, pcb_data: PCBData,
         for ex in range(-via_via_expansion_grid, via_via_expansion_grid + 1):
             for ey in range(-via_via_expansion_grid, via_via_expansion_grid + 1):
                 if ex*ex + ey*ey <= via_via_expansion_grid * via_via_expansion_grid:
+                    if ex == 0 and ey == 0:
+                        continue
                     obstacles.add_blocked_via(gx + ex, gy + ey)
 
 
@@ -1230,6 +1238,41 @@ def get_same_net_through_hole_positions(pcb_data: PCBData, net_id: int,
             gx, gy = coord.to_grid(pad.global_x, pad.global_y)
             positions.add((gx, gy))
 
+    return positions
+
+
+def get_assignable_layer_transition_vias(pcb_data: PCBData, net_id: int,
+                                         config: GridRouteConfig) -> Dict[Tuple[int, int], Via]:
+    """Get netless existing vias this route may claim for layer transitions.
+
+    These are intentionally exposed only when existing-vias-only mode is active.
+    If a route succeeds through one of these cells, the caller assigns that
+    physical via to ``net_id``. Until then it remains netless and reusable by
+    other candidate routes.
+    """
+    if not config.existing_vias_only:
+        return {}
+    coord = GridCoord(config.grid_step)
+    positions = {}
+    for via in pcb_data.vias:
+        if via.net_id <= 0:
+            positions.setdefault(coord.to_grid(via.x, via.y), via)
+    return positions
+
+
+def get_same_net_layer_transition_positions(pcb_data: PCBData, net_id: int,
+                                            config: GridRouteConfig) -> Set[Tuple[int, int]]:
+    """Get grid positions where this net can change layers without a new via.
+
+    Includes through-hole pads and already-placed same-net vias from the board.
+    In existing-vias-only mode, also includes netless existing vias; successful
+    routes assign only the netless vias they actually used.
+    """
+    coord = GridCoord(config.grid_step)
+    positions = set(get_same_net_through_hole_positions(pcb_data, net_id, config))
+    for via in pcb_data.vias:
+        if via.net_id == net_id or (config.existing_vias_only and via.net_id <= 0):
+            positions.add(coord.to_grid(via.x, via.y))
     return positions
 
 
@@ -1517,6 +1560,12 @@ def build_obstacle_map(pcb_data: PCBData, config: GridRouteConfig,
     # Add same-net pad drill hole-to-hole clearance blocking
     add_same_net_pad_drill_via_clearance(obstacles, pcb_data, exclude_net_id, config)
 
+    # Mark same-net existing vias and through-hole pads as allowed/free layer
+    # transitions. The Rust existing-vias-only gate requires this marker.
+    transition_positions = get_same_net_layer_transition_positions(pcb_data, exclude_net_id, config)
+    if transition_positions:
+        obstacles.add_free_vias_batch(list(transition_positions))
+
     return obstacles
 
 
@@ -1603,6 +1652,8 @@ def build_base_obstacle_map_with_vis(pcb_data: PCBData, config: GridRouteConfig,
     max_track_width = config.get_max_track_width()
     for via in pcb_data.vias:
         if via.net_id in nets_to_route_set:
+            continue
+        if config.existing_vias_only and via.net_id <= 0:
             continue
         via_size = via.size if hasattr(via, 'size') and via.size > 0 else config.via_size
         via_track_mm = via_size / 2 + max_track_width / 2 + effective_clearance + extra_clearance

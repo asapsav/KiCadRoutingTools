@@ -93,7 +93,8 @@ def _reroute_ripped_nets(input_file, output_file, pcb_data, ripped_net_ids, do_r
                          routing_layers, plane_layers, plane_vias, net_id_to_name,
                          plane_segments,
                          track_width, clearance, via_size, via_drill, grid_step,
-                         hole_to_hole_clearance, power_nets, power_nets_widths,
+                         hole_to_hole_clearance, existing_vias_only,
+                         power_nets, power_nets_widths,
                          no_bga_zone, verbose):
     """Re-route nets ripped to clear blocked pad repairs. Mirrors route_planes'
     reroute pass: a net that cannot re-route is RESTORED to its original trace
@@ -120,7 +121,8 @@ def _reroute_ripped_nets(input_file, output_file, pcb_data, ripped_net_ids, do_r
         routed, failed, t = batch_route(
             input_file=output_file, output_file=output_file, net_names=ripped_names,
             layers=all_copper, track_width=track_width, clearance=clearance,
-            via_size=via_size, via_drill=via_drill, grid_step=grid_step,
+            via_size=via_size, via_drill=via_drill,
+            existing_vias_only=existing_vias_only, grid_step=grid_step,
             hole_to_hole_clearance=hole_to_hole_clearance, verbose=verbose,
             minimal_obstacle_cache=True, power_nets=power_nets,
             power_nets_widths=power_nets_widths, disable_bga_zones=disable_bga)
@@ -159,7 +161,7 @@ def _reroute_ripped_nets(input_file, output_file, pcb_data, ripped_net_ids, do_r
 def _reroute_ripped_nets_in_memory(input_file, pcb_data, ripped_net_ids, repair_segments,
                                    repair_vias, net_id_to_name, track_width, clearance,
                                    via_size, via_drill, grid_step, hole_to_hole_clearance,
-                                   power_nets, power_nets_widths, no_bga_zone,
+                                   existing_vias_only, power_nets, power_nets_widths, no_bga_zone,
                                    routing_layers, plane_layers, verbose):
     """Re-route the ripped nets and RETURN their new (segments, vias) so the caller
     can apply them via pcbnew (GUI return_results mode), instead of writing a file.
@@ -183,7 +185,8 @@ def _reroute_ripped_nets_in_memory(input_file, pcb_data, ripped_net_ids, repair_
             batch_route(
                 input_file=tin, output_file=tout, net_names=ripped_names,
                 layers=all_copper, track_width=track_width, clearance=clearance,
-                via_size=via_size, via_drill=via_drill, grid_step=grid_step,
+                via_size=via_size, via_drill=via_drill,
+                existing_vias_only=existing_vias_only, grid_step=grid_step,
                 hole_to_hole_clearance=hole_to_hole_clearance, verbose=verbose,
                 minimal_obstacle_cache=True, power_nets=power_nets,
                 power_nets_widths=power_nets_widths,
@@ -310,6 +313,7 @@ def route_planes(
     board_edge_clearance: float = defaults.PLANE_EDGE_CLEARANCE,
     via_size: float = defaults.VIA_SIZE,
     via_drill: float = defaults.VIA_DRILL,
+    existing_vias_only: bool = False,
     max_iterations: int = defaults.MAX_ITERATIONS,
     verbose: bool = False,
     dry_run: bool = False,
@@ -400,6 +404,7 @@ def route_planes(
         clearance=clearance,
         via_size=via_size,
         via_drill=via_drill,
+        existing_vias_only=existing_vias_only,
         grid_step=grid_step,
         board_edge_clearance=board_edge_clearance
     )
@@ -619,7 +624,8 @@ def route_planes(
             rsegs, rvias = _reroute_ripped_nets_in_memory(
                 input_file, pcb_data, ripped_net_ids, all_new_segments, all_new_vias,
                 kv10_names, track_width, clearance, via_size, via_drill, grid_step,
-                hole_to_hole_clearance, power_nets, power_nets_widths, no_bga_zone,
+                hole_to_hole_clearance, existing_vias_only,
+                power_nets, power_nets_widths, no_bga_zone,
                 routing_layers, plane_layers, verbose)
             all_new_segments = all_new_segments + rsegs
             all_new_vias = all_new_vias + rvias
@@ -650,6 +656,7 @@ def route_planes(
             track_width=track_width, clearance=clearance, via_size=via_size,
             via_drill=via_drill, grid_step=grid_step,
             hole_to_hole_clearance=hole_to_hole_clearance,
+            existing_vias_only=existing_vias_only,
             power_nets=power_nets, power_nets_widths=power_nets_widths,
             no_bga_zone=no_bga_zone, verbose=verbose)
 
@@ -781,6 +788,8 @@ Examples:
                         help="Via outer diameter in mm (default: 0.5)")
     parser.add_argument("--via-drill", type=float, default=0.3,
                         help="Via drill diameter in mm (default: 0.3)")
+    parser.add_argument("--existing-vias-only", action="store_true",
+                        help="Do not create new vias; only use existing same-net vias or through-hole pads")
 
     # Grid step
     parser.add_argument("--grid-step", type=float, default=0.1,
@@ -892,6 +901,7 @@ Examples:
         board_edge_clearance=args.board_edge_clearance,
         via_size=args.via_size,
         via_drill=args.via_drill,
+        existing_vias_only=args.existing_vias_only,
         max_iterations=args.max_iterations,
         verbose=args.verbose,
         dry_run=args.dry_run,

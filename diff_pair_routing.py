@@ -7,14 +7,18 @@ Routes differential pairs (P and N nets) together using centerline + offset appr
 import math
 from typing import List, Optional, Tuple, Dict
 
-from kicad_parser import PCBData, Segment, Via
+from kicad_parser import PCBData, Segment, Via, POSITION_DECIMALS
 from routing_config import GridRouteConfig, GridCoord, DiffPairNet
 from routing_utils import segment_length, build_layer_map
 from connectivity import (
     find_connected_groups, find_stub_free_ends, get_stub_direction, get_net_endpoints,
     get_stub_segments, get_stub_vias, calculate_stub_via_barrel_length
 )
-from obstacle_map import check_line_clearance
+from obstacle_map import (
+    check_line_clearance,
+    get_assignable_layer_transition_vias,
+    get_same_net_layer_transition_positions,
+)
 from geometry_utils import simplify_path, segments_intersect_tuple
 # Note: Layer switching is now done upfront in route.py, not during routing
 
@@ -581,7 +585,7 @@ def _create_gnd_vias(simplified_path, coord, config, layer_names, spacing_mm, gn
         List of Via objects for GND connections
     """
     gnd_vias = []
-    if gnd_net_id is None or len(simplified_path) < 2:
+    if config.existing_vias_only or gnd_net_id is None or len(simplified_path) < 2:
         return gnd_vias
 
     # Calculate GND via perpendicular offset: track edge + clearance + via radius
@@ -721,7 +725,8 @@ def _generate_debug_arrows(center_src_x, center_src_y, src_dir_x, src_dir_y,
 
 def _float_path_to_geometry(float_path, net_id, original_start, original_end, sign,
                             src_stub_dir, tgt_stub_dir, src_extension, tgt_extension,
-                            config, layer_names):
+                            config, layer_names, transition_positions=None,
+                            assignable_vias=None):
     """Convert floating-point path (x, y, layer) to segments and vias.
 
     Adds extension segments to ensure P and N connectors are parallel.
@@ -740,12 +745,15 @@ def _float_path_to_geometry(float_path, net_id, original_start, original_end, si
         layer_names: List of layer names indexed by layer_idx
 
     Returns:
-        (segments, vias, connector_lines) tuple
+        (segments, vias, connector_lines, assigned_existing_vias) tuple
     """
     segs = []
     vias = []
+    assigned_existing_vias = []
+    assigned_keys = set()
     connector_lines = []  # Debug lines for connectors
     num_segments = len(float_path) - 1
+    coord = GridCoord(config.grid_step)
 
     # Add connecting segment from original start if needed
     if original_start and len(float_path) > 0:
@@ -809,14 +817,28 @@ def _float_path_to_geometry(float_path, net_id, original_start, original_end, si
         x2, y2, layer2 = float_path[i + 1]
 
         if layer1 != layer2:
-            # Layer change - add via
-            vias.append(Via(
-                x=x1, y=y1,
-                size=config.via_size,
-                drill=config.via_drill,
-                layers=["F.Cu", "B.Cu"],  # Always through-hole
-                net_id=net_id
-            ))
+            cell = coord.to_grid(x1, y1)
+            if transition_positions and cell in transition_positions:
+                via = assignable_vias.get(cell) if assignable_vias else None
+                if via is not None:
+                    key = (round(via.x, POSITION_DECIMALS), round(via.y, POSITION_DECIMALS))
+                    if key not in assigned_keys:
+                        assigned_keys.add(key)
+                        assigned_existing_vias.append({
+                            'x': via.x,
+                            'y': via.y,
+                            'old_net_id': via.net_id,
+                            'net_id': net_id,
+                        })
+            else:
+                # Layer change - add via
+                vias.append(Via(
+                    x=x1, y=y1,
+                    size=config.via_size,
+                    drill=config.via_drill,
+                    layers=["F.Cu", "B.Cu"],  # Always through-hole
+                    net_id=net_id
+                ))
         elif abs(x1 - x2) > 0.001 or abs(y1 - y2) > 0.001:
             # Always use actual layer for segment
             layer_name = layer_names[layer1]
@@ -888,7 +910,7 @@ def _float_path_to_geometry(float_path, net_id, original_start, original_end, si
                 if config.debug_lines:
                     connector_lines.append(((last_x, last_y), (orig_x, orig_y)))
 
-    return segs, vias, connector_lines
+    return segs, vias, connector_lines, assigned_existing_vias
 
 
 def get_diff_pair_endpoints(pcb_data: PCBData, p_net_id: int, n_net_id: int,
@@ -1556,7 +1578,7 @@ def _try_route_direction(src, tgt, pcb_data, config, obstacles, base_obstacles,
     # Use max track width for clearance since track width varies by layer
     gnd_via_perp_grid = 0
     gnd_via_along_grid = 0
-    if config.gnd_via_enabled:
+    if config.gnd_via_enabled and not config.existing_vias_only:
         gnd_via_perp_mm = spacing_mm + max_track_width/2 + config.clearance + config.via_size/2
         via_via_dist_mm = config.via_size + config.clearance
         gnd_via_perp_grid = coord.to_grid_dist(gnd_via_perp_mm)
@@ -1580,7 +1602,8 @@ def _try_route_direction(src, tgt, pcb_data, config, obstacles, base_obstacles,
         gnd_via_along_offset=gnd_via_along_grid,
         vertical_attraction_radius=attraction_radius_grid,
         vertical_attraction_bonus=attraction_bonus,
-        proximity_heuristic_cost=prox_h_cost
+        proximity_heuristic_cost=prox_h_cost,
+        existing_vias_only=config.existing_vias_only
     )
 
     # Route using pose-based A* with Dubins heuristic
@@ -2361,26 +2384,33 @@ def route_diff_pair_with_obstacles(pcb_data: PCBData, diff_pair: DiffPairNet,
         p_end, n_end, p_tgt_route, n_tgt_route,
         tgt_stub_dir_tuple, p_sign
     )
+    p_transition_positions = get_same_net_layer_transition_positions(pcb_data, p_net_id, config)
+    n_transition_positions = get_same_net_layer_transition_positions(pcb_data, n_net_id, config)
+    p_assignable_vias = get_assignable_layer_transition_vias(pcb_data, p_net_id, config)
+    n_assignable_vias = get_assignable_layer_transition_vias(pcb_data, n_net_id, config)
+    assigned_existing_vias = []
 
     # Convert P path
-    p_segs, p_vias, p_conn_lines = _float_path_to_geometry(
+    p_segs, p_vias, p_conn_lines, p_assigned = _float_path_to_geometry(
         p_float_path, p_net_id, p_start, p_end, p_sign,
         src_stub_dir_tuple, tgt_stub_dir_tuple, src_p_ext, tgt_p_ext,
-        config, layer_names
+        config, layer_names, p_transition_positions, p_assignable_vias
     )
     new_segments.extend(p_segs)
     new_vias.extend(p_vias)
     debug_connector_lines.extend(p_conn_lines)
+    assigned_existing_vias.extend(p_assigned)
 
     # Convert N path
-    n_segs, n_vias, n_conn_lines = _float_path_to_geometry(
+    n_segs, n_vias, n_conn_lines, n_assigned = _float_path_to_geometry(
         n_float_path, n_net_id, n_start, n_end, n_sign,
         src_stub_dir_tuple, tgt_stub_dir_tuple, src_n_ext, tgt_n_ext,
-        config, layer_names
+        config, layer_names, n_transition_positions, n_assignable_vias
     )
     new_segments.extend(n_segs)
     new_vias.extend(n_vias)
     debug_connector_lines.extend(n_conn_lines)
+    assigned_existing_vias.extend(n_assigned)
 
     # Create GND vias at layer changes if enabled
     gnd_vias = _create_gnd_vias(
@@ -2439,6 +2469,7 @@ def route_diff_pair_with_obstacles(pcb_data: PCBData, diff_pair: DiffPairNet,
     result = {
         'new_segments': new_segments,
         'new_vias': new_vias,
+        'assigned_existing_vias': assigned_existing_vias,
         'iterations': total_iterations,
         'path_length': len(simplified_path),
         'p_path': p_path,

@@ -9,7 +9,7 @@ import time
 from typing import Dict, List, Optional, Set, Tuple
 from terminal_colors import RED, YELLOW, RESET
 
-from kicad_parser import PCBData, Segment, Via
+from kicad_parser import PCBData, Segment, Via, POSITION_DECIMALS
 from routing_config import GridRouteConfig, GridCoord
 from routing_utils import build_layer_map, pad_rect_halfspan
 from connectivity import (
@@ -19,7 +19,11 @@ from connectivity import (
     compute_mst_edges,
     get_zone_connected_pad_groups
 )
-from obstacle_map import build_obstacle_map, get_same_net_through_hole_positions
+from obstacle_map import (
+    build_obstacle_map,
+    get_assignable_layer_transition_vias,
+    get_same_net_layer_transition_positions,
+)
 from bresenham_utils import walk_line
 from geometry_utils import simplify_path
 
@@ -77,6 +81,36 @@ def print_route_stats(stats: dict, print_prefix: str = "  "):
     revisit_ratio = stats.get('revisit_ratio', 0)
     if revisit_ratio >= 0:
         print(f"{print_prefix}  Revisit ratio:   {revisit_ratio:.3f} (path improvements / expanded)")
+
+
+def _collect_existing_via_assignments(path: List[Tuple[int, int, int]],
+                                      assignable_vias: Dict[Tuple[int, int], Via],
+                                      net_id: int) -> List[dict]:
+    """Return netless existing vias consumed by layer changes in ``path``."""
+    assignments = []
+    seen = set()
+    if not path or not assignable_vias:
+        return assignments
+
+    for i in range(len(path) - 1):
+        gx1, gy1, layer1 = path[i]
+        gx2, gy2, layer2 = path[i + 1]
+        if layer1 == layer2:
+            continue
+        via = assignable_vias.get((gx1, gy1))
+        if via is None:
+            continue
+        key = (round(via.x, POSITION_DECIMALS), round(via.y, POSITION_DECIMALS))
+        if key in seen:
+            continue
+        seen.add(key)
+        assignments.append({
+            'x': via.x,
+            'y': via.y,
+            'old_net_id': via.net_id,
+            'net_id': net_id,
+        })
+    return assignments
 
     skip_ratio = stats.get('skip_ratio', 0)
     if skip_ratio >= 0:
@@ -558,7 +592,8 @@ def route_net(pcb_data: PCBData, net_id: int, config: GridRouteConfig,
                         layer_costs=config.get_layer_costs(),
                         proximity_heuristic_cost=prox_h_cost,
                         layer_direction_preferences=config.get_layer_direction_preferences(),
-                        direction_preference_cost=config.direction_preference_cost)
+                        direction_preference_cost=config.direction_preference_cost,
+                        existing_vias_only=config.existing_vias_only)
 
     # Calculate track margin for wide power tracks
     # Use ceiling + 1 to account for grid quantization and diagonal track approaches
@@ -666,8 +701,9 @@ def route_net(pcb_data: PCBData, net_id: int, config: GridRouteConfig,
             end_original = (t[3], t[4], layer_names[t[2]])
             break
 
-    # Get through-hole pad positions for this net (layer transitions without via)
-    through_hole_positions = get_same_net_through_hole_positions(pcb_data, net_id, config)
+    # Get existing positions where this net can change layers without a new via
+    through_hole_positions = get_same_net_layer_transition_positions(pcb_data, net_id, config)
+    assignable_vias = get_assignable_layer_transition_vias(pcb_data, net_id, config)
 
     # Simplify path by removing collinear intermediate points
     path = simplify_path(path)
@@ -738,6 +774,7 @@ def route_net(pcb_data: PCBData, net_id: int, config: GridRouteConfig,
     return {
         'new_segments': new_segments,
         'new_vias': new_vias,
+        'assigned_existing_vias': _collect_existing_via_assignments(path, assignable_vias, net_id),
         'iterations': total_iterations,
         'path_length': len(path),
         'path': path,  # Include raw path for incremental obstacle updates
@@ -836,7 +873,8 @@ def route_net_with_obstacles(pcb_data: PCBData, net_id: int, config: GridRouteCo
                         layer_direction_preferences=config.get_layer_direction_preferences(),
                         direction_preference_cost=config.direction_preference_cost,
                         attraction_radius=bus_attraction_radius_grid,
-                        attraction_bonus=bus_attraction_bonus)
+                        attraction_bonus=bus_attraction_bonus,
+                        existing_vias_only=config.existing_vias_only)
 
     # Set attraction path for bus routing (if provided)
     if attraction_path:
@@ -927,8 +965,9 @@ def route_net_with_obstacles(pcb_data: PCBData, net_id: int, config: GridRouteCo
             end_original = (t[3], t[4], layer_names[t[2]])
             break
 
-    # Get through-hole pad positions for this net (layer transitions without via)
-    through_hole_positions = get_same_net_through_hole_positions(pcb_data, net_id, config)
+    # Get existing positions where this net can change layers without a new via
+    through_hole_positions = get_same_net_layer_transition_positions(pcb_data, net_id, config)
+    assignable_vias = get_assignable_layer_transition_vias(pcb_data, net_id, config)
 
     # Simplify path by removing collinear intermediate points
     path = simplify_path(path)
@@ -1001,6 +1040,7 @@ def route_net_with_obstacles(pcb_data: PCBData, net_id: int, config: GridRouteCo
     return {
         'new_segments': new_segments,
         'new_vias': new_vias,
+        'assigned_existing_vias': _collect_existing_via_assignments(path, assignable_vias, net_id),
         'iterations': total_iterations,
         'path_length': len(path),
         'path': path,
@@ -1426,7 +1466,8 @@ def route_net_with_visualization(pcb_data: PCBData, net_id: int, config: GridRou
                           vertical_attraction_radius=attraction_radius_grid,
                           vertical_attraction_bonus=attraction_bonus,
                           layer_costs=config.get_layer_costs(),
-                          proximity_heuristic_cost=prox_h_cost)
+                          proximity_heuristic_cost=prox_h_cost,
+                          existing_vias_only=config.existing_vias_only)
 
     # Try first direction with visualization
     if config.verbose:
@@ -1468,7 +1509,8 @@ def route_net_with_visualization(pcb_data: PCBData, net_id: int, config: GridRou
                           vertical_attraction_radius=attraction_radius_grid,
                           vertical_attraction_bonus=attraction_bonus,
                           layer_costs=config.get_layer_costs(),
-                          proximity_heuristic_cost=prox_h_cost)
+                          proximity_heuristic_cost=prox_h_cost,
+                          existing_vias_only=config.existing_vias_only)
         router.init(second_sources, second_targets, config.max_iterations)
         direction_used = second_label
 
@@ -1523,8 +1565,9 @@ def route_net_with_visualization(pcb_data: PCBData, net_id: int, config: GridRou
             end_original = (t[3], t[4], layer_names[t[2]])
             break
 
-    # Get through-hole pad positions for this net (layer transitions without via)
-    through_hole_positions = get_same_net_through_hole_positions(pcb_data, net_id, config)
+    # Get existing positions where this net can change layers without a new via
+    through_hole_positions = get_same_net_layer_transition_positions(pcb_data, net_id, config)
+    assignable_vias = get_assignable_layer_transition_vias(pcb_data, net_id, config)
 
     # Simplify path by removing collinear intermediate points
     path = simplify_path(path)
@@ -1592,6 +1635,7 @@ def route_net_with_visualization(pcb_data: PCBData, net_id: int, config: GridRou
     return {
         'new_segments': new_segments,
         'new_vias': new_vias,
+        'assigned_existing_vias': _collect_existing_via_assignments(path, assignable_vias, net_id),
         'iterations': total_iterations,
         'path_length': len(path),
         'path': path,
@@ -1763,7 +1807,8 @@ def route_multipoint_main(
                         layer_costs=config.get_layer_costs(),
                         proximity_heuristic_cost=prox_h_cost,
                         layer_direction_preferences=config.get_layer_direction_preferences(),
-                        direction_preference_cost=config.direction_preference_cost)
+                        direction_preference_cost=config.direction_preference_cost,
+                        existing_vias_only=config.existing_vias_only)
 
     # Calculate track margin for wide power tracks
     # Use ceiling + 1 to account for grid quantization and diagonal track approaches
@@ -1856,8 +1901,9 @@ def route_multipoint_main(
         pad_a, pad_b = pad_b, pad_a
         idx_a, idx_b = idx_b, idx_a
 
-    # Get through-hole pad positions for this net (layer transitions without via)
-    through_hole_positions = get_same_net_through_hole_positions(pcb_data, net_id, config)
+    # Get existing positions where this net can change layers without a new via
+    through_hole_positions = get_same_net_layer_transition_positions(pcb_data, net_id, config)
+    assignable_vias = get_assignable_layer_transition_vias(pcb_data, net_id, config)
 
     # Convert path to segments/vias
     segments, vias = _path_to_segments_vias(
@@ -1876,6 +1922,7 @@ def route_multipoint_main(
     return {
         'new_segments': segments,
         'new_vias': vias,
+        'assigned_existing_vias': _collect_existing_via_assignments(path, assignable_vias, net_id),
         'iterations': total_iterations,
         'path_length': len(path),
         'path': path,
@@ -2003,6 +2050,7 @@ def route_multipoint_taps(
     # Get the current segments (which may have meanders from length matching)
     all_segments = list(main_result['new_segments'])
     all_vias = list(main_result.get('new_vias', []))
+    all_assigned_existing_vias = list(main_result.get('assigned_existing_vias', []))
 
     coord = GridCoord(config.grid_step)
     layer_names = config.layers
@@ -2012,10 +2060,8 @@ def route_multipoint_taps(
     # current vias (the main edge + pre-existing) and updating it as each tap edge
     # places vias lets a later edge REUSE a via the main edge already dropped at
     # the same cell, instead of stacking a second coincident one (EPHY_TX_N).
-    through_hole_positions = set(get_same_net_through_hole_positions(pcb_data, net_id, config))
-    for _v in pcb_data.vias:
-        if _v.net_id == net_id:
-            through_hole_positions.add(coord.to_grid(_v.x, _v.y))
+    through_hole_positions = set(get_same_net_layer_transition_positions(pcb_data, net_id, config))
+    assignable_vias = get_assignable_layer_transition_vias(pcb_data, net_id, config)
 
     # Get remaining MST edges (skip the first one which was routed in Phase 1)
     # MST edges are already sorted longest-first
@@ -2038,7 +2084,8 @@ def route_multipoint_taps(
                         layer_costs=config.get_layer_costs(),
                         proximity_heuristic_cost=0,  # Set per-route below
                         layer_direction_preferences=config.get_layer_direction_preferences(),
-                        direction_preference_cost=config.direction_preference_cost)
+                        direction_preference_cost=config.direction_preference_cost,
+                        existing_vias_only=config.existing_vias_only)
 
     # Calculate track margin for wide power tracks
     # Use ceiling + 1 to account for grid quantization and diagonal track approaches
@@ -2260,6 +2307,9 @@ def route_multipoint_taps(
                                               coord, layer_names, track_margin)
         all_segments.extend(segments)
         all_vias.extend(vias)
+        all_assigned_existing_vias.extend(
+            _collect_existing_via_assignments(path, assignable_vias, net_id)
+        )
         # Make this edge's vias reusable by later edges of the same net, so a
         # later edge changing layers at one of these cells reuses the via.
         for _v in vias:
@@ -2303,6 +2353,7 @@ def route_multipoint_taps(
     updated_result = dict(main_result)
     updated_result['new_segments'] = all_segments
     updated_result['new_vias'] = all_vias
+    updated_result['assigned_existing_vias'] = all_assigned_existing_vias
     updated_result['iterations'] = main_result['iterations'] + total_iterations
     updated_result['routed_pad_indices'] = routed_indices
     # Tap routing stats (add Phase 3 to Phase 1 counts)

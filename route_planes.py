@@ -455,7 +455,8 @@ def route_via_to_pad(
             turn_cost=config.turn_cost,
             via_proximity_cost=0,
             layer_costs=config.get_layer_costs(),
-            proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+            proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+            existing_vias_only=config.existing_vias_only
         )
 
     path, iterations, blocked_cells = router.route_with_frontier(
@@ -748,7 +749,8 @@ def route_plane_connection(
             turn_cost=config.turn_cost,
             via_proximity_cost=0,
             layer_costs=config.get_layer_costs(),
-            proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+            proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+            existing_vias_only=config.existing_vias_only
         )
 
     path, iterations, _ = router.route_with_frontier(
@@ -959,7 +961,8 @@ def _generate_multinet_layer_zones(
             turn_cost=config.turn_cost,
             via_proximity_cost=0,
             layer_costs=config.get_layer_costs(),
-            proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+            proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+            existing_vias_only=config.existing_vias_only
         )
 
         for net_id in net_order:
@@ -1090,7 +1093,8 @@ def _generate_multinet_layer_zones(
             turn_cost=config.turn_cost,
             via_proximity_cost=0,
             layer_costs=config.get_layer_costs(),
-            proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+            proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+            existing_vias_only=config.existing_vias_only
         )
 
         th_connected = 0
@@ -1354,6 +1358,7 @@ def _write_output_and_reroute(
     clearance: float,
     via_size: float,
     via_drill: float,
+    existing_vias_only: bool,
     grid_step: float,
     hole_to_hole_clearance: float,
     verbose: bool,
@@ -1419,6 +1424,7 @@ def _write_output_and_reroute(
                     clearance=clearance,
                     via_size=via_size,
                     via_drill=via_drill,
+                    existing_vias_only=existing_vias_only,
                     grid_step=grid_step,
                     hole_to_hole_clearance=hole_to_hole_clearance,
                     verbose=verbose,
@@ -1535,6 +1541,7 @@ def create_plane(
     plane_layers: List[str],
     via_size: float = defaults.VIA_SIZE,
     via_drill: float = defaults.VIA_DRILL,
+    existing_vias_only: bool = False,
     track_width: float = defaults.TRACK_WIDTH,
     clearance: float = defaults.CLEARANCE,
     zone_clearance: float = defaults.PLANE_ZONE_CLEARANCE,
@@ -1720,6 +1727,7 @@ def create_plane(
         clearance=clearance,
         via_size=via_size,
         via_drill=via_drill,
+        existing_vias_only=existing_vias_only,
         grid_step=grid_step,
         hole_to_hole_clearance=hole_to_hole_clearance,
         board_edge_clearance=board_edge_clearance,
@@ -1735,7 +1743,8 @@ def create_plane(
         turn_cost=config.turn_cost,
         via_proximity_cost=0,
         layer_costs=config.get_layer_costs(),
-        proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+        proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+        existing_vias_only=config.existing_vias_only
     )
 
     # Accumulated results across all nets
@@ -1790,12 +1799,19 @@ def create_plane(
 
         # Step 6: Collect existing vias on target net (for reuse)
         existing_net_vias: List[Tuple[float, float]] = []
+        assignable_existing_vias: Dict[Tuple[float, float], Via] = {}
         for via in pcb_data.vias:
             if via.net_id == net_id:
                 existing_net_vias.append((via.x, via.y))
+            elif existing_vias_only and via.net_id <= 0:
+                existing_net_vias.append((via.x, via.y))
+                assignable_existing_vias[(round(via.x, 6), round(via.y, 6))] = via
+        for th_pad in pcb_data.pads_by_net.get(net_id, []):
+            if th_pad.drill and th_pad.drill > 0:
+                existing_net_vias.append((th_pad.global_x, th_pad.global_y))
 
         if verbose and existing_net_vias:
-            print(f"  Existing vias on net '{net_name}': {len(existing_net_vias)}")
+            print(f"  Existing layer transitions on net '{net_name}': {len(existing_net_vias)}")
 
         # Step 7: Build obstacle map for via placement (exclude current net)
         if pads_need_via > 0:
@@ -1946,16 +1962,66 @@ def create_plane(
                         if trace_segments:
                             new_segments.extend(trace_segments)
                             traces_added += len(trace_segments)
+                        assignable = assignable_existing_vias.get((round(via_pos[0], 6), round(via_pos[1], 6)))
+                        if assignable is not None:
+                            assignable.net_id = net_id
                         vias_reused += 1
                         print(f"reused nearby via at ({via_pos[0]:.2f}, {via_pos[1]:.2f}), {dist:.2f}mm away, routed {len(trace_segments) if trace_segments else 0} segments to pad")
                         processed_pad_ids.add(current_pad_key)
                         continue  # Move to next pad
                 else:
                     # No pad layer (through-hole) - just count as reused
+                    assignable = assignable_existing_vias.get((round(via_pos[0], 6), round(via_pos[1], 6)))
+                    if assignable is not None:
+                        assignable.net_id = net_id
                     vias_reused += 1
                     print(f"reused nearby via at ({via_pos[0]:.2f}, {via_pos[1]:.2f}), {dist:.2f}mm away")
                     processed_pad_ids.add(current_pad_key)
                     continue
+
+            if existing_vias_only:
+                reuse_success = False
+                candidates = []
+                max_dist_sq = max_search_radius * max_search_radius
+                seen_positions = set()
+                for candidate in available_vias:
+                    key = (round(candidate[0], 6), round(candidate[1], 6))
+                    if key in seen_positions:
+                        continue
+                    seen_positions.add(key)
+                    dist_sq = ((candidate[0] - pad.global_x) ** 2 +
+                               (candidate[1] - pad.global_y) ** 2)
+                    if dist_sq <= max_dist_sq:
+                        candidates.append((dist_sq, candidate))
+                candidates.sort(key=lambda item: item[0])
+
+                for dist_sq, via_pos in candidates:
+                    if pad_layer:
+                        routing_obs = get_routing_obstacles(pad_layer)
+                        route_result = route_via_to_pad(via_pos, pad, pad_layer, net_id,
+                                                       routing_obs, config, verbose=verbose,
+                                                       return_blocked_cells=True, router=via_pad_router)
+                        if not route_result.success:
+                            continue
+                        trace_segments = route_result.segments
+                        if trace_segments:
+                            new_segments.extend(trace_segments)
+                            traces_added += len(trace_segments)
+                    vias_reused += 1
+                    assignable = assignable_existing_vias.get((round(via_pos[0], 6), round(via_pos[1], 6)))
+                    if assignable is not None:
+                        assignable.net_id = net_id
+                    dist = dist_sq ** 0.5
+                    print(f"reused existing via at ({via_pos[0]:.2f}, {via_pos[1]:.2f}), {dist:.2f}mm away")
+                    processed_pad_ids.add(current_pad_key)
+                    reuse_success = True
+                    break
+
+                if not reuse_success:
+                    failed_pads += 1
+                    failed_pad_infos.append((net_id, net_name, plane_layer, pad_info))
+                    print(f"{RED}FAILED{RESET} (no reachable existing via)")
+                continue
 
             # Next, try to place via within pad boundary (preferred - no trace needed)
             # This avoids creating long traces that block other signals
@@ -2056,6 +2122,12 @@ def create_plane(
                 if reuse_success:
                     processed_pad_ids.add(current_pad_key)
                     continue  # Move to next pad
+
+            if existing_vias_only:
+                failed_pads += 1
+                failed_pad_infos.append((net_id, net_name, plane_layer, pad_info))
+                print(f"{RED}FAILED{RESET} (no reusable existing via)")
+                continue
 
             # Need to place a new via (pad center blocked, and either no existing via or reuse failed)
             routing_obs = get_routing_obstacles(pad_layer) if pad_layer else None
@@ -2436,6 +2508,7 @@ def create_plane(
             clearance=clearance,
             via_size=via_size,
             via_drill=via_drill,
+            existing_vias_only=existing_vias_only,
             grid_step=grid_step,
             hole_to_hole_clearance=hole_to_hole_clearance,
             verbose=verbose,
@@ -2556,6 +2629,8 @@ Examples:
                         help="Edge-to-edge clearance (mm) between stitching vias and same-net pads. "
                              "-1 (default) allows via-in-pad placement; any value >= 0 forces vias "
                              "outside same-net pads with that clearance.")
+    parser.add_argument("--existing-vias-only", action="store_true",
+                        help="Do not create new vias; only use existing same-net vias or through-hole pads")
 
     # Debug options
     parser.add_argument("--dry-run", action="store_true", help="Analyze without writing output")
@@ -2632,6 +2707,7 @@ Examples:
         plane_layers=plane_layers,
         via_size=args.via_size,
         via_drill=args.via_drill,
+        existing_vias_only=args.existing_vias_only,
         track_width=args.track_width,
         clearance=args.clearance,
         zone_clearance=args.zone_clearance,
@@ -2681,6 +2757,7 @@ Examples:
         gnd_config = GridRouteConfig(
             via_size=args.via_size,
             via_drill=args.via_drill,
+            existing_vias_only=args.existing_vias_only,
             track_width=args.track_width,
             clearance=args.clearance,
             grid_step=args.grid_step,

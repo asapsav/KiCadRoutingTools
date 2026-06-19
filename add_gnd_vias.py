@@ -39,6 +39,9 @@ def add_gnd_vias_near_signal_vias(
     Returns:
         List of new GND Via objects to add
     """
+    if config.existing_vias_only:
+        return []
+
     # Find GND net ID
     gnd_net_id = None
     for net_id, net in pcb_data.nets.items():
@@ -222,6 +225,9 @@ def add_gnd_vias_to_existing_board(
     Returns:
         List of new GND Via objects to add
     """
+    if config.existing_vias_only:
+        return []
+
     # Find GND net ID
     gnd_net_id = None
     for net_id, net in pcb_data.nets.items():

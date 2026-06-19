@@ -11,7 +11,7 @@ from routing_config import GridCoord, GridRouteConfig
 from obstacle_map import (
     add_net_stubs_as_obstacles, add_net_vias_as_obstacles, add_net_pads_as_obstacles,
     add_same_net_via_clearance, add_same_net_pad_drill_via_clearance,
-    get_same_net_through_hole_positions
+    get_same_net_layer_transition_positions
 )
 from obstacle_costs import (
     add_stub_proximity_costs, merge_track_proximity_costs,
@@ -26,23 +26,19 @@ from pcb_modification import add_route_to_pcb_data
 
 
 def _add_free_via_positions(obstacles, pcb_data, net_ids: List[int], config):
-    """Add through-hole pads as free via positions (zero-cost layer change).
+    """Add existing same-net layer transitions as free via positions.
 
     Args:
         obstacles: GridObstacleMap to add free via positions to
-        pcb_data: PCB data with pads_by_net
-        net_ids: List of net IDs to add through-hole positions for
+        pcb_data: PCB data with pads_by_net and vias
+        net_ids: List of net IDs to add transition positions for
         config: Routing config with grid_step
     """
-    coord = GridCoord(config.grid_step)
-    free_via_positions = []
+    free_via_positions = set()
     for net_id in net_ids:
-        for pad in pcb_data.pads_by_net.get(net_id, []):
-            if pad.drill and pad.drill > 0:
-                gx, gy = coord.to_grid(pad.global_x, pad.global_y)
-                free_via_positions.append((gx, gy))
+        free_via_positions.update(get_same_net_layer_transition_positions(pcb_data, net_id, config))
     if free_via_positions:
-        obstacles.add_free_vias_batch(free_via_positions)
+        obstacles.add_free_vias_batch(list(free_via_positions))
 
 
 def merge_ripped_route_costs(obstacles, ripped_route_layer_costs: Dict[int, np.ndarray],
@@ -443,6 +439,8 @@ def prepare_obstacles_inplace(
         for ex in range(-via_via_expansion_grid, via_via_expansion_grid + 1):
             for ey in range(-via_via_expansion_grid, via_via_expansion_grid + 1):
                 if ex*ex + ey*ey <= via_via_expansion_grid * via_via_expansion_grid:
+                    if ex == 0 and ey == 0:
+                        continue
                     same_net_via_cells.append((gx + ex, gy + ey))
 
     # Pad drill hole clearance
@@ -470,7 +468,7 @@ def prepare_obstacles_inplace(
     else:
         same_net_via_arr = np.empty((0, 2), dtype=np.int32)
 
-    # Add through-hole pads as free via positions (zero-cost layer change)
+    # Add same-net existing transitions as free via positions (zero-cost layer change)
     _add_free_via_positions(working_obstacles, pcb_data, [net_id], config)
 
     return all_stubs, same_net_via_arr

@@ -15,6 +15,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 import routing_defaults as defaults
+from kicad_parser import POSITION_DECIMALS
 from .gui_utils import StdoutRedirector
 
 
@@ -664,6 +665,9 @@ class DifferentialTab(wx.Panel):
 
     def _on_route(self, event):
         """Handle route button click."""
+        if self.sync_pcb_data_callback:
+            self.sync_pcb_data_callback()
+
         selected_pair_info = self.get_selected_pair_net_ids()
         if not selected_pair_info:
             wx.MessageBox(
@@ -769,6 +773,7 @@ class DifferentialTab(wx.Panel):
                 clearance=config.get('clearance', 0.1),
                 via_size=config.get('via_size', 0.3),
                 via_drill=config.get('via_drill', 0.2),
+                existing_vias_only=config.get('existing_vias_only', False),
                 hole_to_hole_clearance=config.get('hole_to_hole_clearance',
                                                   defaults.HOLE_TO_HOLE_CLEARANCE),
                 board_edge_clearance=config.get('board_edge_clearance',
@@ -913,6 +918,21 @@ class DifferentialTab(wx.Panel):
 
         def get_layer_id(layer_name):
             return name_to_id.get(layer_name, pcbnew.F_Cu)
+
+        for result in results_data.get('results', []):
+            for assignment in result.get('assigned_existing_vias', []) or []:
+                target_x = round(assignment['x'], POSITION_DECIMALS)
+                target_y = round(assignment['y'], POSITION_DECIMALS)
+                old_net_id = assignment.get('old_net_id', 0)
+                for item in board.GetTracks():
+                    if item.Type() != pcbnew.PCB_VIA_T:
+                        continue
+                    x = round(pcbnew.ToMM(item.GetPosition().x), POSITION_DECIMALS)
+                    y = round(pcbnew.ToMM(item.GetPosition().y), POSITION_DECIMALS)
+                    if x == target_x and y == target_y:
+                        if item.GetNetCode() == old_net_id or item.GetNetCode() <= 0:
+                            item.SetNetCode(assignment['net_id'])
+                            break
 
         # Add segments from routing results
         for result in results_data.get('results', []):

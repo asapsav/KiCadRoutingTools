@@ -34,6 +34,7 @@ class GridRouteConfig:
     clearance: float = 0.1  # mm between tracks
     via_size: float = 0.3  # mm via outer diameter
     via_drill: float = 0.2  # mm via drill
+    existing_vias_only: bool = False  # Only allow layer changes at pre-existing same-net vias/pads
     grid_step: float = 0.1  # mm grid resolution
     via_cost: int = 50  # grid steps equivalent penalty for via
     layers: List[str] = field(default_factory=lambda: ['F.Cu', 'B.Cu'])

@@ -576,6 +576,7 @@ def manage_vias(
     via_size: float,
     via_drill: float,
     clearance: float,
+    existing_vias_only: bool = False,
 ) -> Tuple[List[Dict], List[Dict]]:
     """
     Manage vias for fanout routes.
@@ -590,6 +591,7 @@ def manage_vias(
         via_size: Size of vias to add
         via_drill: Drill size for vias
         clearance: Minimum clearance between vias
+        existing_vias_only: If True, report routes needing new pad vias as failed elsewhere
 
     Returns:
         Tuple of (vias_to_add, vias_to_remove)
@@ -636,6 +638,8 @@ def manage_vias(
         else:
             # Routing on inner/bottom layer - via needed only for SMD pads
             if not is_through_hole and not existing_via:
+                if existing_vias_only:
+                    continue
                 if not would_overlap_existing_via(pad_x, pad_y, via_size):
                     vias_to_add.append({
                         'x': pad_x,
@@ -1466,6 +1470,7 @@ def generate_bga_fanout(footprint: Footprint,
                         rebalance_escape: bool = False,
                         via_size: float = 0.5,
                         via_drill: float = 0.3,
+                        existing_vias_only: bool = False,
                         check_for_previous: bool = False,
                         no_inner_top_layer: bool = False,
                         escape_method: str = 'channel') -> Tuple[List[Dict], List[Dict], List[Dict]]:
@@ -1491,6 +1496,7 @@ def generate_bga_fanout(footprint: Footprint,
         primary_escape: Primary escape direction preference ('horizontal' or 'vertical')
         via_size: Size of vias to add at pads (default 0.3mm)
         via_drill: Drill size for vias (default 0.2mm)
+        existing_vias_only: If True, do not add new vias; require pre-existing same-net vias
         check_for_previous: If True, skip pads that already have fanout tracks
         no_inner_top_layer: If True, inner pads cannot use F.Cu (top layer)
         escape_method: 'channel' (default) is the 45-stub + channel router (with
@@ -1523,7 +1529,8 @@ def generate_bga_fanout(footprint: Footprint,
             track_width=track_width, clearance=clearance, diff_pair_gap=diff_pair_gap,
             exit_margin=exit_margin, primary_escape=primary_escape,
             force_escape_direction=force_escape_direction, rebalance_escape=rebalance_escape,
-            via_size=via_size, via_drill=via_drill, check_for_previous=check_for_previous,
+            via_size=via_size, via_drill=via_drill, existing_vias_only=existing_vias_only,
+            check_for_previous=check_for_previous,
             no_inner_top_layer=no_inner_top_layer, escape_method=escape_method)
         back_transform_results(tracks, vias_to_add, vias_to_remove, back)
         return tracks, vias_to_add, vias_to_remove, failed_nets
@@ -1560,6 +1567,7 @@ def generate_bga_fanout(footprint: Footprint,
             track_width=track_width, clearance=clearance,
             via_size=via_size, via_drill=via_drill, exit_margin=exit_margin,
             net_filter_fn=net_filter_fn,
+            existing_vias_only=existing_vias_only,
         )
         return tracks, vias_to_add, [], failed_nets
 
@@ -1883,6 +1891,27 @@ def generate_bga_fanout(footprint: Footprint,
         # orthogonal re-escape retry loop below), not per-pass: repairing inside
         # a pass would perturb that pass's Z-Z short count and steer the retry
         # loop into worse layer choices.
+        if existing_vias_only:
+            threshold = via_size / 2 + 0.1
+            missing_via_net_ids = set()
+            missing_via_names = set()
+            for route in routes:
+                if route.layer == layers[0] or route.pad.drill > 0:
+                    continue
+                pad_x, pad_y = route.pad_pos
+                has_existing = any(
+                    via.net_id == route.net_id
+                    and math.hypot(via.x - pad_x, via.y - pad_y) <= threshold
+                    for via in pcb_data.vias
+                )
+                if not has_existing:
+                    missing_via_net_ids.add(route.net_id)
+                    missing_via_names.add(route.pad.net_name or f"net_{route.net_id}")
+            if missing_via_net_ids:
+                routes[:] = [r for r in routes if r.net_id not in missing_via_net_ids]
+                tracks[:] = [t for t in tracks if t.get('net_id') not in missing_via_net_ids]
+                failed_nets.update(missing_via_names)
+                print(f"  Existing-vias-only: skipped {len(missing_via_names)} fanout net(s) needing new pad vias")
 
         # Stats by layer
         layer_counts = defaultdict(int)
@@ -1893,7 +1922,8 @@ def generate_bga_fanout(footprint: Footprint,
 
         # Via management: add vias where needed, remove unnecessary ones
         vias_to_add, vias_to_remove = manage_vias(
-            routes, pcb_data, layers[0], via_size, via_drill, clearance
+            routes, pcb_data, layers[0], via_size, via_drill, clearance,
+            existing_vias_only=existing_vias_only
         )
 
         return tracks, vias_to_add, vias_to_remove, list(failed_nets), routes
@@ -2043,6 +2073,8 @@ def main():
                         help='Via outer diameter in mm (default: 0.5)')
     parser.add_argument('--via-drill', type=float, default=0.3,
                         help='Via drill size in mm (default: 0.3)')
+    parser.add_argument('--existing-vias-only', action='store_true',
+                        help='Do not create new vias; only use existing same-net vias')
     parser.add_argument('--nets', '-n', nargs='*',
                         help='Net patterns to include')
     parser.add_argument('--diff-pairs', '-d', nargs='*',
@@ -2121,6 +2153,7 @@ def main():
         rebalance_escape=args.rebalance_escape,
         via_size=args.via_size,
         via_drill=args.via_drill,
+        existing_vias_only=args.existing_vias_only,
         check_for_previous=args.check_for_previous,
         no_inner_top_layer=args.no_inner_top_layer,
         escape_method=args.escape_method

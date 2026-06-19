@@ -1122,7 +1122,19 @@ def swap_pad_nets_in_pcb_data(pcb_data: PCBData, pad_a, pad_b) -> None:
 
 def add_route_to_pcb_data(pcb_data: PCBData, result: dict, debug_lines: bool = False) -> None:
     """Add routed segments and vias to PCB data for subsequent routes to see."""
-    new_segments = result['new_segments']
+    for assignment in result.get('assigned_existing_vias', []) or []:
+        target_x = round(assignment['x'], POSITION_DECIMALS)
+        target_y = round(assignment['y'], POSITION_DECIMALS)
+        old_net_id = assignment.get('old_net_id', 0)
+        new_net_id = assignment['net_id']
+        for via in pcb_data.vias:
+            if (round(via.x, POSITION_DECIMALS) == target_x and
+                    round(via.y, POSITION_DECIMALS) == target_y and
+                    (via.net_id == old_net_id or via.net_id <= 0)):
+                via.net_id = new_net_id
+                break
+
+    new_segments = result.get('new_segments', [])
     if not new_segments:
         return
 
@@ -1257,9 +1269,22 @@ def remove_route_from_pcb_data(pcb_data: PCBData, result: dict) -> None:
     """Remove routed segments and vias from PCB data (for rip-up and reroute)."""
     segments_to_remove = result.get('new_segments', [])
     vias_to_remove = result.get('new_vias', [])
+    assigned_existing_vias = result.get('assigned_existing_vias', []) or []
 
-    if not segments_to_remove and not vias_to_remove:
+    if not segments_to_remove and not vias_to_remove and not assigned_existing_vias:
         return
+
+    for assignment in assigned_existing_vias:
+        target_x = round(assignment['x'], POSITION_DECIMALS)
+        target_y = round(assignment['y'], POSITION_DECIMALS)
+        old_net_id = assignment.get('old_net_id', 0)
+        new_net_id = assignment['net_id']
+        for via in pcb_data.vias:
+            if (round(via.x, POSITION_DECIMALS) == target_x and
+                    round(via.y, POSITION_DECIMALS) == target_y and
+                    via.net_id == new_net_id):
+                via.net_id = old_net_id
+                break
 
     # Build sets of segment signatures (start, end, layer, net_id) for fast lookup
     seg_signatures = set()

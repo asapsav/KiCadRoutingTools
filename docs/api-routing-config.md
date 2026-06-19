@@ -33,6 +33,7 @@ automatically at other grid steps (see [cost scaling](#cost-scaling)).
 | `clearance` | `0.1` | Copper-to-copper clearance |
 | `via_size` | `0.3` | Via outer diameter |
 | `via_drill` | `0.2` | Via hole diameter |
+| `existing_vias_only` | `False` | Forbid new vias; layer changes use only pre-existing same-net vias or through-hole pads |
 | `grid_step` | `0.1` | Routing grid resolution |
 | `layers` | `['F.Cu', 'B.Cu']` | Copper layers available to the router |
 

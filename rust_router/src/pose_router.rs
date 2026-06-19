@@ -27,13 +27,14 @@ pub struct PoseRouter {
     vertical_attraction_radius: i32,  // Grid units for cross-layer attraction lookup (0 = disabled)
     vertical_attraction_bonus: i32,   // Cost reduction for positions aligned with other-layer tracks
     proximity_heuristic_cost: i32,  // Expected proximity cost per grid step (added to heuristic)
+    existing_vias_only: bool,  // If true, layer changes require existing same-net vias
 }
 
 #[pymethods]
 impl PoseRouter {
     #[new]
-    #[pyo3(signature = (via_cost, h_weight, turn_cost, min_radius_grid, via_proximity_cost=10, diff_pair_spacing=0, max_turn_units=4, gnd_via_perp_offset=0, gnd_via_along_offset=0, vertical_attraction_radius=0, vertical_attraction_bonus=0, proximity_heuristic_cost=0))]
-    pub fn new(via_cost: i32, h_weight: f32, turn_cost: i32, min_radius_grid: f64, via_proximity_cost: i32, diff_pair_spacing: i32, max_turn_units: i32, gnd_via_perp_offset: i32, gnd_via_along_offset: i32, vertical_attraction_radius: i32, vertical_attraction_bonus: i32, proximity_heuristic_cost: i32) -> Self {
+    #[pyo3(signature = (via_cost, h_weight, turn_cost, min_radius_grid, via_proximity_cost=10, diff_pair_spacing=0, max_turn_units=4, gnd_via_perp_offset=0, gnd_via_along_offset=0, vertical_attraction_radius=0, vertical_attraction_bonus=0, proximity_heuristic_cost=0, existing_vias_only=false))]
+    pub fn new(via_cost: i32, h_weight: f32, turn_cost: i32, min_radius_grid: f64, via_proximity_cost: i32, diff_pair_spacing: i32, max_turn_units: i32, gnd_via_perp_offset: i32, gnd_via_along_offset: i32, vertical_attraction_radius: i32, vertical_attraction_bonus: i32, proximity_heuristic_cost: i32, existing_vias_only: bool) -> Self {
         // After a via, we need enough straight distance to allow the P/N offset tracks
         // to clear the vias before turning. Use min_radius_grid + 1 for safety margin.
         let base_straight = (min_radius_grid.ceil() as i32 + 1).max(3);
@@ -46,7 +47,7 @@ impl PoseRouter {
         } else {
             base_straight
         };
-        Self { via_cost, h_weight, turn_cost, min_radius_grid, via_proximity_cost, straight_after_via, diff_pair_spacing, max_turn_units, gnd_via_perp_offset, gnd_via_along_offset, vertical_attraction_radius, vertical_attraction_bonus, proximity_heuristic_cost }
+        Self { via_cost, h_weight, turn_cost, min_radius_grid, via_proximity_cost, straight_after_via, diff_pair_spacing, max_turn_units, gnd_via_perp_offset, gnd_via_along_offset, vertical_attraction_radius, vertical_attraction_bonus, proximity_heuristic_cost, existing_vias_only }
     }
 
     /// Set the proximity heuristic cost for subsequent routes.
@@ -296,6 +297,11 @@ impl PoseRouter {
                     if obstacles.is_via_blocked(p_via_x, p_via_y) || obstacles.is_via_blocked(n_via_x, n_via_y) {
                         via_positions_clear = false;
                     }
+                    if self.existing_vias_only
+                        && (!obstacles.is_free_via(p_via_x, p_via_y)
+                            || !obstacles.is_free_via(n_via_x, n_via_y)) {
+                        via_positions_clear = false;
+                    }
 
                     // Check GND via positions if enabled (gnd_via_perp_offset > 0)
                     // GND vias are placed outside P/N tracks, offset along heading (ahead or behind)
@@ -336,6 +342,8 @@ impl PoseRouter {
                             via_positions_clear = false;
                         }
                     }
+                } else if self.existing_vias_only && !obstacles.is_free_via(current.gx, current.gy) {
+                    via_positions_clear = false;
                 }
             }
 
@@ -598,6 +606,11 @@ impl PoseRouter {
                             }
                         }
                     }
+                    if self.existing_vias_only
+                        && (!obstacles.is_free_via(p_via_x, p_via_y)
+                            || !obstacles.is_free_via(n_via_x, n_via_y)) {
+                        via_positions_clear = false;
+                    }
 
                     // Check GND via positions if enabled (gnd_via_perp_offset > 0)
                     // We also check that the P/N track path has sufficient clearance from GND vias.
@@ -639,6 +652,8 @@ impl PoseRouter {
                             }
                         }
                     }
+                } else if self.existing_vias_only && !obstacles.is_free_via(current.gx, current.gy) {
+                    via_positions_clear = false;
                 }
             }
 

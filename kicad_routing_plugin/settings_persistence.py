@@ -39,6 +39,7 @@ def get_dialog_settings(dialog):
 
         # Basic options
         'enable_layer_switch': dialog.enable_layer_switch.GetValue(),
+        'existing_vias_only': dialog.existing_vias_only_check.GetValue(),
         'move_text_check': dialog.move_text_check.GetValue(),
         'add_teardrops_check': dialog.add_teardrops_check.GetValue(),
         'power_nets': dialog.power_nets_ctrl.GetValue(),
@@ -252,6 +253,8 @@ def restore_dialog_settings(dialog, settings):
     # Restore basic options
     if 'enable_layer_switch' in settings:
         dialog.enable_layer_switch.SetValue(settings['enable_layer_switch'])
+    if 'existing_vias_only' in settings:
+        dialog.existing_vias_only_check.SetValue(settings['existing_vias_only'])
     if 'move_text_check' in settings:
         dialog.move_text_check.SetValue(settings['move_text_check'])
     if 'add_teardrops_check' in settings:

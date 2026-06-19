@@ -162,6 +162,15 @@ def needs_pad_via_for_switch(stub: StubInfo) -> bool:
     return not stub.has_pad_via
 
 
+def _find_same_net_via_at(pcb_data: PCBData, net_id: int, x: float, y: float,
+                          tolerance: float = STUB_POSITION_TOLERANCE) -> Optional[Via]:
+    """Return an existing same-net via at a pad/transition point."""
+    for via in pcb_data.vias:
+        if via.net_id == net_id and abs(via.x - x) < tolerance and abs(via.y - y) < tolerance:
+            return via
+    return None
+
+
 def apply_stub_layer_switch(pcb_data: PCBData, stub: StubInfo, new_layer: str,
                              config: GridRouteConfig, debug: bool = True) -> Tuple[List[Via], List[Dict]]:
     """
@@ -181,6 +190,11 @@ def apply_stub_layer_switch(pcb_data: PCBData, stub: StubInfo, new_layer: str,
     """
     new_vias = []
     segment_mods = []
+    if config.existing_vias_only and needs_pad_via_for_switch(stub) and \
+            _find_same_net_via_at(pcb_data, stub.net_id, stub.pad_x, stub.pad_y) is None:
+        if debug:
+            print("      skipping layer switch: existing-vias-only and no pad via exists")
+        return new_vias, segment_mods
 
     # Find ALL segments on this layer for this net that connect to either the stub position
     # or the pad position. This handles cases where get_stub_segments walked the wrong direction.
@@ -228,6 +242,8 @@ def apply_stub_layer_switch(pcb_data: PCBData, stub: StubInfo, new_layer: str,
 
     # Create pad via if needed (switching from F.Cu without existing via)
     if needs_pad_via_for_switch(stub):
+        if config.existing_vias_only:
+            return new_vias, segment_mods
         via = Via(
             x=stub.pad_x,
             y=stub.pad_y,
@@ -265,6 +281,13 @@ def apply_bare_pad_target_via(pcb_data: PCBData, net_id: int, pad_x: float, pad_
     Returns:
         (via, stub_segment) - both already appended to pcb_data.
     """
+    if config.existing_vias_only:
+        existing_via = _find_same_net_via_at(pcb_data, net_id, pad_x, pad_y)
+        if existing_via is None:
+            raise RuntimeError("existing-vias-only requires a pre-existing pad via for target layer switch")
+    else:
+        existing_via = None
+
     dx, dy = toward_x - pad_x, toward_y - pad_y
     norm = math.hypot(dx, dy)
     if norm < 1e-6:
@@ -273,13 +296,15 @@ def apply_bare_pad_target_via(pcb_data: PCBData, net_id: int, pad_x: float, pad_
         dx, dy = dx / norm, dy / norm
     end_x, end_y = pad_x + dx * stub_len, pad_y + dy * stub_len
 
-    via = Via(
-        x=pad_x, y=pad_y,
-        size=config.via_size, drill=config.via_drill,
-        layers=['F.Cu', 'B.Cu'],  # through-hole
-        net_id=net_id,
-    )
-    pcb_data.vias.append(via)
+    via = existing_via
+    if via is None:
+        via = Via(
+            x=pad_x, y=pad_y,
+            size=config.via_size, drill=config.via_drill,
+            layers=['F.Cu', 'B.Cu'],  # through-hole
+            net_id=net_id,
+        )
+        pcb_data.vias.append(via)
 
     stub = Segment(
         start_x=pad_x, start_y=pad_y,

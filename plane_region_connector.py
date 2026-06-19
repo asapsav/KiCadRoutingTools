@@ -940,7 +940,8 @@ def route_disconnected_regions(
         turn_cost=config.turn_cost,
         via_proximity_cost=0,
         layer_costs=config.get_layer_costs(),
-        proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+        proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+        existing_vias_only=config.existing_vias_only
     )
 
     for edge_idx, (region_i, region_j, point_i, point_j, dist) in enumerate(mst_edges):
@@ -1031,6 +1032,8 @@ def route_disconnected_regions(
                 filtered_via_positions.append((vx, vy))
 
         for vx, vy in filtered_via_positions:
+            if config.existing_vias_only:
+                continue
             too_close = any(
                 math.sqrt((ex - vx)**2 + (ey - vy)**2) < min_via_distance
                 for ex, ey in net_vias
@@ -1046,7 +1049,7 @@ def route_disconnected_regions(
                 net_vias.append((vx, vy))  # Available for reuse
 
         # Add open-space via if one was used and not too close to existing vias
-        if open_space_via:
+        if open_space_via and not config.existing_vias_only:
             too_close = any(
                 math.sqrt((ex - open_space_via[0])**2 + (ey - open_space_via[1])**2) < min_via_distance
                 for ex, ey in net_vias
@@ -1378,7 +1381,8 @@ def route_plane_connection_wide(
             turn_cost=config.turn_cost,
             via_proximity_cost=0,
             layer_costs=config.get_layer_costs(),
-            proximity_heuristic_cost=config.get_proximity_heuristic_cost()
+            proximity_heuristic_cost=config.get_proximity_heuristic_cost(),
+            existing_vias_only=config.existing_vias_only
         )
 
     path, iterations, _ = router.route_with_frontier(

@@ -49,9 +49,12 @@ python route.py in.kicad_pcb out.kicad_pcb --component U1
 | `--clearance` | 0.25 | Track-to-track clearance in mm |
 | `--via-size` | 0.5 | Via outer diameter in mm |
 | `--via-drill` | 0.3 | Via drill diameter in mm |
+| `--existing-vias-only` | off | Do not create new vias; layer changes may only use same-net vias or through-hole pads already present on the board |
 | `--grid-step` | 0.1 | Grid resolution in mm |
 
 **Impedance-controlled routing:** When `--impedance` is specified, track widths are automatically calculated per layer using IPC-2141 formulas based on the board stackup. Outer layers use microstrip formulas (typically wider tracks) and inner layers use stripline formulas (typically narrower tracks). Via clearance calculations account for the varying track widths per layer.
+
+**Existing vias only:** `--existing-vias-only` is supported by the route, diff-pair, plane, disconnected-plane repair, and BGA fanout entry points. In the KiCad plugin, use the Basic tab's "Existing vias only" checkbox; the setting is shared by routing, differential routing, planes, and fanout. Plane stitching, GND return vias, under-pad fanout, and layer-swap helpers skip work that would require a newly emitted via.
 
 ### Power Net Options
 

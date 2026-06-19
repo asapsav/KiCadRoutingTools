@@ -878,7 +878,7 @@ class FanoutTab(wx.Panel):
 
     def __init__(self, parent, pcb_data, board_filename,
                  get_shared_params=None, on_fanout_complete=None,
-                 get_connectivity_check=None):
+                 get_connectivity_check=None, sync_pcb_data_callback=None):
         """
         Create the fanout tab.
 
@@ -890,6 +890,7 @@ class FanoutTab(wx.Panel):
                                Returns dict with track_width, clearance, via_size, via_drill
             on_fanout_complete: Callback after fanout completes
             get_connectivity_check: Callback that returns a connectivity check function
+            sync_pcb_data_callback: Callback to sync pcb_data from the live board
         """
         super().__init__(parent)
         self.pcb_data = pcb_data
@@ -897,6 +898,7 @@ class FanoutTab(wx.Panel):
         self.get_shared_params = get_shared_params
         self.on_fanout_complete = on_fanout_complete
         self.get_connectivity_check = get_connectivity_check
+        self.sync_pcb_data_callback = sync_pcb_data_callback
 
         self._create_ui()
 
@@ -1009,6 +1011,9 @@ class FanoutTab(wx.Panel):
 
     def _on_fanout(self, event):
         """Handle fanout button click."""
+        if self.sync_pcb_data_callback:
+            self.sync_pcb_data_callback()
+
         component_ref = self.net_panel.get_selected_component()
         if not component_ref:
             wx.MessageBox(
@@ -1079,6 +1084,7 @@ class FanoutTab(wx.Panel):
         clearance = shared.get('clearance', defaults.BGA_CLEARANCE)
         via_size = shared.get('via_size', defaults.BGA_VIA_SIZE)
         via_drill = shared.get('via_drill', defaults.BGA_VIA_DRILL)
+        existing_vias_only = shared.get('existing_vias_only', False)
         layers = shared.get('layers', defaults.DEFAULT_LAYERS)
 
         if not layers:
@@ -1109,6 +1115,7 @@ class FanoutTab(wx.Panel):
                 rebalance_escape=config['rebalance_escape'],
                 via_size=via_size,
                 via_drill=via_drill,
+                existing_vias_only=existing_vias_only,
                 check_for_previous=config['check_for_previous'],
                 no_inner_top_layer=config['no_inner_top_layer'],
                 escape_method=config.get('escape_method', 'channel'),
@@ -1120,6 +1127,7 @@ class FanoutTab(wx.Panel):
                 fanout_config={
                     'track_width': track_width, 'clearance': clearance,
                     'via_size': via_size, 'via_drill': via_drill,
+                    'existing_vias_only': existing_vias_only,
                     'exit_margin': config.get('exit_margin'),
                 })
 

@@ -20,6 +20,7 @@ pub struct GridRouter {
     proximity_heuristic_cost: i32,  // Expected proximity cost per grid step (added to heuristic)
     layer_direction_preferences: Vec<u8>,  // Per-layer direction preference (0=horizontal, 1=vertical, 255=none)
     direction_preference_cost: i32,  // Cost penalty for non-preferred direction moves
+    existing_vias_only: bool,  // If true, layer changes are allowed only at free via positions
     // Bus routing: attraction to a previously routed path (same layer only)
     // Stores path with direction vectors: (gx, gy, layer, dx, dy) where dx,dy are normalized direction
     attraction_path: Vec<(i32, i32, u8, i8, i8)>,  // Path to attract to with direction
@@ -32,12 +33,12 @@ pub struct GridRouter {
 #[pymethods]
 impl GridRouter {
     #[new]
-    #[pyo3(signature = (via_cost, h_weight, turn_cost=None, via_proximity_cost=1, vertical_attraction_radius=0, vertical_attraction_bonus=0, layer_costs=None, proximity_heuristic_cost=None, layer_direction_preferences=None, direction_preference_cost=0, attraction_radius=0, attraction_bonus=0))]
+    #[pyo3(signature = (via_cost, h_weight, turn_cost=None, via_proximity_cost=1, vertical_attraction_radius=0, vertical_attraction_bonus=0, layer_costs=None, proximity_heuristic_cost=None, layer_direction_preferences=None, direction_preference_cost=0, attraction_radius=0, attraction_bonus=0, existing_vias_only=false))]
     pub fn new(via_cost: i32, h_weight: f32, turn_cost: Option<i32>, via_proximity_cost: Option<i32>,
                vertical_attraction_radius: i32, vertical_attraction_bonus: i32,
                layer_costs: Option<Vec<i32>>, proximity_heuristic_cost: Option<i32>,
                layer_direction_preferences: Option<Vec<u8>>, direction_preference_cost: i32,
-               attraction_radius: i32, attraction_bonus: i32) -> Self {
+               attraction_radius: i32, attraction_bonus: i32, existing_vias_only: bool) -> Self {
         Self {
             via_cost,
             h_weight,
@@ -49,6 +50,7 @@ impl GridRouter {
             proximity_heuristic_cost: proximity_heuristic_cost.unwrap_or(0),  // Default: no proximity estimate
             layer_direction_preferences: layer_direction_preferences.unwrap_or_default(),
             direction_preference_cost,
+            existing_vias_only,
             attraction_path: Vec::new(),
             attraction_radius,
             attraction_bonus,
@@ -532,7 +534,8 @@ impl GridRouter {
                 false
             };
 
-            if can_place_via && !via_too_close && !obstacles.is_via_blocked(current.gx, current.gy) {
+            if can_place_via && !via_too_close && !obstacles.is_via_blocked(current.gx, current.gy)
+                && (!self.existing_vias_only || obstacles.is_free_via(current.gx, current.gy)) {
                 for layer in 0..obstacles.num_layers as u8 {
                     if layer == current.layer {
                         continue;
@@ -851,7 +854,8 @@ impl GridRouter {
                 })
             } else { false };
 
-            if can_place_via && !via_too_close && !obstacles.is_via_blocked(current.gx, current.gy) {
+            if can_place_via && !via_too_close && !obstacles.is_via_blocked(current.gx, current.gy)
+                && (!self.existing_vias_only || obstacles.is_free_via(current.gx, current.gy)) {
                 for layer in 0..obstacles.num_layers as u8 {
                     if layer == current.layer { continue; }
 

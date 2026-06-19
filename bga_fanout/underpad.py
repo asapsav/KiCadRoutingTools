@@ -129,7 +129,8 @@ def generate_underpad_escape(footprint: Footprint,
                              via_cost: float = 14.0,
                              outer_rings: float = 2.0,
                              keepout_margin: float = 0.0,
-                             verbose: bool = True
+                             verbose: bool = True,
+                             existing_vias_only: bool = False
                              ) -> Tuple[List[Dict], List[Dict], List[str]]:
     """Route BGA signal balls to the boundary under the pad field.
 
@@ -176,6 +177,11 @@ def generate_underpad_escape(footprint: Footprint,
                    if not is_plane(p) and not is_nc(p)
                    and p.net_id not in fanned_net_ids
                    and (net_filter_fn is None or net_filter_fn(p.net_name))]
+    if existing_vias_only:
+        failed = sorted({p.net_name for p in signal_pads if p.net_name})
+        if failed and verbose:
+            print("  Under-pad escape needs new pad vias; skipped by existing-vias-only mode")
+        return [], [], failed
 
     # Region: BGA bbox plus margin so routes can exit past the boundary.
     # Grid resolution defaults to ~1/32 of the pitch - fine enough to place the

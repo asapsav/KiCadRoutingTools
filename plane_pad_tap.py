@@ -316,6 +316,14 @@ def try_tap_pad(
             return TapResult(success=True, via=None, segments=segs,
                              reused_via_pos=best[1])
 
+    if config.existing_vias_only:
+        radius = distant_trace_radius if distant_trace_radius > 0 else max_search_radius
+        r = _try_distant_pad_trace(pad, pad_layer, net_id, local, routing_obs,
+                                   config, route_via_to_pad, radius)
+        if r is not None:
+            return r
+        return TapResult(success=False, via_blocked=True)
+
     # 2. Place a new via near the pad
     failed_positions: Set[Tuple[int, int]] = set()
     via_pos = find_via_position(

@@ -219,6 +219,8 @@ def _candidate_relocation_layers(state, terminals, obstacles, max_layers=3):
     blocked terminals; planes last (routing them slots the reference). (#121)"""
     config = state.config
     pcb_data = state.pcb_data
+    if config.existing_vias_only:
+        return list(terminals), []
     centers = [_terminal_center(t) for t in terminals]
     own_fracs = [_blocked_fraction(config, obstacles, cx, cy,
                                    config.layers.index(_pad_layer(t[0], config)))

@@ -56,6 +56,7 @@ When specifying multiple nets, each net is paired with its corresponding plane l
 |--------|---------|-------------|
 | `--via-size` | 0.5 | Via outer diameter in mm |
 | `--via-drill` | 0.3 | Via drill size in mm |
+| `--existing-vias-only` | off | Reuse only existing same-net vias or through-hole pads; do not place new stitching or GND vias |
 | `--track-width` | 0.3 | Track width for via-to-pad connections in mm |
 | `--clearance` | 0.25 | Clearance from other copper in mm |
 
@@ -571,6 +572,7 @@ python route_disconnected_planes.py input.kicad_pcb --max-iterations 500000
 | `--board-edge-clearance` | 0.5 | Clearance from board edge (mm) |
 | `--via-size` | 0.5 | Via outer diameter (mm) |
 | `--via-drill` | 0.3 | Via drill diameter (mm) |
+| `--existing-vias-only` | off | Reconnect using existing same-net vias or through-hole pads only |
 | `--grid-step` | 0.1 | Routing grid step (mm) |
 | `--analysis-grid-step` | 0.5 | Grid step for connectivity analysis (coarser = faster) |
 | `--max-iterations` | 200000 | Maximum A* iterations per route attempt |

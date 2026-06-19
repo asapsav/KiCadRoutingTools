@@ -2440,7 +2440,7 @@ def apply_meanders_to_diff_pair(
         new_segments = []
         new_vias = []
 
-        p_segs, p_vias_new, _ = _float_path_to_geometry(
+        p_segs, p_vias_new, _, _ = _float_path_to_geometry(
             p_float_path, p_net_id, p_start, p_end, p_sign,
             src_stub_dir, tgt_stub_dir, src_p_ext, tgt_p_ext,
             config, layer_names
@@ -2448,7 +2448,7 @@ def apply_meanders_to_diff_pair(
         new_segments.extend(p_segs)
         new_vias.extend(p_vias_new)
 
-        n_segs, n_vias_new, _ = _float_path_to_geometry(
+        n_segs, n_vias_new, _, _ = _float_path_to_geometry(
             n_float_path, n_net_id, n_start, n_end, n_sign,
             src_stub_dir, tgt_stub_dir, src_n_ext, tgt_n_ext,
             config, layer_names

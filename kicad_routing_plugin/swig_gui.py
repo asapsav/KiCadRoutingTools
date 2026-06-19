@@ -190,6 +190,7 @@ class RoutingDialog(wx.Dialog):
         try:
             import pcbnew
             from kicad_parser import Segment, Via
+            from routing_utils import point_in_pad_rect
 
             board = pcbnew.GetBoard()
             if board is None:
@@ -204,6 +205,30 @@ class RoutingDialog(wx.Dialog):
 
             def get_layer_name(layer_id):
                 return id_to_name.get(layer_id, 'F.Cu')
+
+            def infer_via_net_id(x, y):
+                """Infer net for live vias that pcbnew still reports as net 0.
+
+                Manually placed vias can be present on the live board before
+                KiCad has assigned a net code. If the via center is inside
+                exactly one same-net pad, treat it as that net for routing.
+                """
+                candidates = set()
+                for net_id, pads in self.pcb_data.pads_by_net.items():
+                    if net_id <= 0:
+                        continue
+                    for pad in pads:
+                        try:
+                            inside = point_in_pad_rect(x, y, pad, 1e-6)
+                        except Exception:
+                            inside = (
+                                abs(x - pad.global_x) <= pad.size_x / 2 + 1e-6 and
+                                abs(y - pad.global_y) <= pad.size_y / 2 + 1e-6
+                            )
+                        if inside:
+                            candidates.add(net_id)
+                            break
+                return next(iter(candidates)) if len(candidates) == 1 else 0
 
             # Collect all segments from board
             new_segments = []
@@ -227,13 +252,18 @@ class RoutingDialog(wx.Dialog):
                     via = track
                     top_layer = via.TopLayer()
                     bot_layer = via.BottomLayer()
+                    x = pcbnew.ToMM(via.GetPosition().x)
+                    y = pcbnew.ToMM(via.GetPosition().y)
+                    net_id = via.GetNetCode()
+                    if net_id <= 0:
+                        net_id = infer_via_net_id(x, y)
                     v = Via(
-                        x=pcbnew.ToMM(via.GetPosition().x),
-                        y=pcbnew.ToMM(via.GetPosition().y),
+                        x=x,
+                        y=y,
                         size=pcbnew.ToMM(via.GetWidth()),
                         drill=pcbnew.ToMM(via.GetDrill()),
                         layers=[get_layer_name(top_layer), get_layer_name(bot_layer)],
-                        net_id=via.GetNetCode(),
+                        net_id=net_id,
                     )
                     new_vias.append(v)
 
@@ -773,6 +803,12 @@ class RoutingDialog(wx.Dialog):
         self.enable_layer_switch.SetToolTip("Enable stub layer switching optimization")
         options_inner.Add(self.enable_layer_switch, 0, wx.ALL, 3)
 
+        self.existing_vias_only_check = wx.CheckBox(options_scroll, label="Existing vias only")
+        self.existing_vias_only_check.SetValue(False)
+        self.existing_vias_only_check.SetToolTip(
+            "Do not create new vias; only route layer changes through existing same-net vias or through-hole pads.")
+        options_inner.Add(self.existing_vias_only_check, 0, wx.ALL, 3)
+
         # Move copper text
         self.move_text_check = wx.CheckBox(options_scroll, label="Move copper text to silkscreen")
         self.move_text_check.SetValue(True)
@@ -1231,6 +1267,7 @@ class RoutingDialog(wx.Dialog):
                 'clearance': self.clearance.GetValue(),
                 'via_size': self.via_size.GetValue(),
                 'via_drill': self.via_drill.GetValue(),
+                'existing_vias_only': self.existing_vias_only_check.GetValue(),
                 'layers': self._get_selected_layers(),
                 'diff_pair_gap': self.differential_tab.diff_pair_gap.GetValue(),
             }
@@ -1241,7 +1278,8 @@ class RoutingDialog(wx.Dialog):
             self.board_filename,
             get_shared_params=get_shared_params,
             on_fanout_complete=self._on_tab_operation_complete,
-            get_connectivity_check=self._get_connectivity_check_fn
+            get_connectivity_check=self._get_connectivity_check_fn,
+            sync_pcb_data_callback=self._sync_pcb_data_from_board,
         )
 
     def _create_planes_tab(self):
@@ -1263,6 +1301,7 @@ class RoutingDialog(wx.Dialog):
                 'clearance': self.clearance.GetValue(),
                 'via_size': self.via_size.GetValue(),
                 'via_drill': self.via_drill.GetValue(),
+                'existing_vias_only': self.existing_vias_only_check.GetValue(),
                 'grid_step': self.grid_step.GetValue(),
                 'hole_to_hole_clearance': self.hole_to_hole_clearance.GetValue(),
                 'max_iterations': int(self.max_iterations.GetValue()),
@@ -1316,6 +1355,7 @@ class RoutingDialog(wx.Dialog):
                 'clearance': self.clearance.GetValue(),
                 'via_size': self.via_size.GetValue(),
                 'via_drill': self.via_drill.GetValue(),
+                'existing_vias_only': self.existing_vias_only_check.GetValue(),
             }
 
         def get_routing_config():
@@ -1326,6 +1366,7 @@ class RoutingDialog(wx.Dialog):
                 'clearance': self.clearance.GetValue(),
                 'via_size': self.via_size.GetValue(),
                 'via_drill': self.via_drill.GetValue(),
+                'existing_vias_only': self.existing_vias_only_check.GetValue(),
                 'hole_to_hole_clearance': self.hole_to_hole_clearance.GetValue(),
                 'board_edge_clearance': self._effective_board_edge_clearance(),
                 'grid_step': self.grid_step.GetValue(),
@@ -1761,6 +1802,7 @@ class RoutingDialog(wx.Dialog):
 
         # Reset basic options
         self.enable_layer_switch.SetValue(True)
+        self.existing_vias_only_check.SetValue(False)
         self.move_text_check.SetValue(True)
         self.add_teardrops_check.SetValue(True)
         self.power_nets_ctrl.SetValue("")
@@ -2029,6 +2071,7 @@ class RoutingDialog(wx.Dialog):
             'hole_to_hole_clearance': self.hole_to_hole_clearance.GetValue(),
             'board_edge_clearance': self._effective_board_edge_clearance(),
             'enable_layer_switch': self.enable_layer_switch.GetValue(),
+            'existing_vias_only': self.existing_vias_only_check.GetValue(),
             # Direction
             'direction': ['forward', 'backward'][self.direction_choice.GetSelection() - 1] if self.direction_choice.GetSelection() > 0 else None,
             # Options
@@ -2352,6 +2395,9 @@ class RoutingDialog(wx.Dialog):
 
     def _on_route(self, event):
         """Handle route button click."""
+        # Refresh live tracks/vias before validation/routing. Users often add
+        # existing vias while the plugin dialog is already open.
+        self._sync_pcb_data_from_board()
         selected_nets, selected_layers = self._validate_routing_inputs()
         if selected_nets is None:
             return
@@ -2554,6 +2600,7 @@ class RoutingDialog(wx.Dialog):
                     hole_to_hole_clearance=config['hole_to_hole_clearance'],
                     board_edge_clearance=config['board_edge_clearance'],
                     enable_layer_switch=config['enable_layer_switch'],
+                    existing_vias_only=config.get('existing_vias_only', False),
                     crossing_layer_check=not config.get('no_crossing_layer_check', False),
                     can_swap_to_top_layer=config.get('can_swap_to_top_layer', False),
                     swappable_net_patterns=config.get('swappable_nets'),
@@ -2668,6 +2715,7 @@ class RoutingDialog(wx.Dialog):
                         hole_to_hole_clearance=config['hole_to_hole_clearance'],
                         board_edge_clearance=config['board_edge_clearance'],
                         enable_layer_switch=config['enable_layer_switch'],
+                        existing_vias_only=config.get('existing_vias_only', False),
                         crossing_layer_check=not config.get('no_crossing_layer_check', False),
                         can_swap_to_top_layer=config.get('can_swap_to_top_layer', False),
                         swappable_net_patterns=config.get('swappable_nets'),
@@ -2818,6 +2866,33 @@ class RoutingDialog(wx.Dialog):
             """Convert layer name to pcbnew layer ID."""
             return name_to_id.get(layer_name, pcbnew.F_Cu)
 
+        def assign_existing_vias_to_board():
+            assigned = 0
+            seen = set()
+            for result in results_data.get('results', []):
+                for assignment in result.get('assigned_existing_vias', []) or []:
+                    key = (
+                        round(assignment['x'], POSITION_DECIMALS),
+                        round(assignment['y'], POSITION_DECIMALS),
+                        assignment.get('old_net_id', 0),
+                        assignment['net_id'],
+                    )
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    for item in board.GetTracks():
+                        if item.Type() != pcbnew.PCB_VIA_T:
+                            continue
+                        x = round(pcbnew.ToMM(item.GetPosition().x), POSITION_DECIMALS)
+                        y = round(pcbnew.ToMM(item.GetPosition().y), POSITION_DECIMALS)
+                        if x != key[0] or y != key[1]:
+                            continue
+                        if item.GetNetCode() == key[2] or item.GetNetCode() <= 0:
+                            item.SetNetCode(key[3])
+                            assigned += 1
+                            break
+            return assigned
+
         # Remove original-board dead-end copper the sweep flagged (issue #84),
         # mirroring the CLI writer's strip so the GUI output matches. Match each
         # flagged segment to an existing board track by its unordered endpoint
@@ -2842,6 +2917,8 @@ class RoutingDialog(wx.Dialog):
                 if key in remove_keys:
                     board.Remove(track)
                     tracks_removed += 1
+
+        assigned_existing_vias = assign_existing_vias_to_board()
 
         # Add segments from routing results
         for result in results_data.get('results', []):
@@ -2912,6 +2989,8 @@ class RoutingDialog(wx.Dialog):
         msg += f"  {vias_added} vias\n"
         if tracks_removed > 0:
             msg += f"  {tracks_removed} dead-end stub(s) removed\n"
+        if assigned_existing_vias > 0:
+            msg += f"  {assigned_existing_vias} existing via(s) assigned\n"
         if text_moved > 0:
             msg += f"  {text_moved} text items moved to silkscreen\n"
         if debug_lines_added > 0:

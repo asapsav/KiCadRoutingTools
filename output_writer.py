@@ -109,6 +109,10 @@ def write_routed_output(
     # Apply pad and stub net swaps for polarity fixes
     content = _apply_polarity_swaps(content, pad_swaps, pcb_data, net_id_to_name if kicad_v10 else None)
 
+    # Assign any preplaced netless vias that successful existing-vias-only routes
+    # actually used for layer transitions.
+    content = _apply_existing_via_assignments(content, results, net_id_to_name if kicad_v10 else None)
+
     # Generate routing text (new segments and vias)
     routing_text = _generate_routing_text(results, all_swap_vias, net_id_to_name if kicad_v10 else None,
                                           all_swap_segments=all_swap_segments)
@@ -282,6 +286,42 @@ def _apply_polarity_swaps(content: str, pad_swaps: List[Dict], pcb_data,
             old_net_name=_net_name(n_net_id), new_net_name=_net_name(p_net_id))
         print(f"  Stubs: swapped {p_seg_count}+{n_seg_count} segments, {p_via_count}+{n_via_count} vias")
 
+    return content
+
+
+def _apply_existing_via_assignments(content: str, results: List[Dict],
+                                    net_id_to_name: Dict = None) -> str:
+    """Assign pre-existing netless vias consumed by successful routes."""
+    assignments = []
+    for result in results or []:
+        assignments.extend(result.get('assigned_existing_vias', []) or [])
+    if not assignments:
+        return content
+
+    total = 0
+    seen = set()
+    for assignment in assignments:
+        old_net_id = assignment.get('old_net_id', 0)
+        new_net_id = assignment['net_id']
+        pos = (assignment['x'], assignment['y'])
+        key = (round(pos[0], 6), round(pos[1], 6), old_net_id, new_net_id)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        old_name = None
+        new_name = None
+        if net_id_to_name is not None:
+            old_name = "" if old_net_id <= 0 else net_id_to_name.get(old_net_id)
+            new_name = net_id_to_name.get(new_net_id)
+        content, count = swap_via_nets_at_positions(
+            content, {pos}, old_net_id, new_net_id,
+            old_net_name=old_name, new_net_name=new_name,
+        )
+        total += count
+
+    if total:
+        print(f"Assigned {total} preplaced existing via(s) to routed nets")
     return content
 
 

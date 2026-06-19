@@ -797,6 +797,9 @@ class PlanesTab(wx.Panel):
             )
             return
 
+        if self.sync_pcb_data_callback:
+            self.sync_pcb_data_callback()
+
         # Get shared parameters
         shared_params = {}
         if self.get_shared_params:
@@ -917,6 +920,7 @@ class PlanesTab(wx.Panel):
                 plane_layers=expanded_layers,
                 via_size=config.get('via_size', defaults.VIA_SIZE),
                 via_drill=config.get('via_drill', defaults.VIA_DRILL),
+                existing_vias_only=config.get('existing_vias_only', False),
                 track_width=config.get('track_width', defaults.TRACK_WIDTH),
                 clearance=config.get('clearance', defaults.CLEARANCE),
                 zone_clearance=config.get('zone_clearance', defaults.PLANE_ZONE_CLEARANCE),
@@ -962,6 +966,7 @@ class PlanesTab(wx.Panel):
                     gnd_config = GridRouteConfig(
                         via_size=config.get('via_size', defaults.VIA_SIZE),
                         via_drill=config.get('via_drill', defaults.VIA_DRILL),
+                        existing_vias_only=config.get('existing_vias_only', False),
                         track_width=config.get('track_width', defaults.TRACK_WIDTH),
                         clearance=config.get('clearance', defaults.CLEARANCE),
                         grid_step=config.get('grid_step', defaults.GRID_STEP),

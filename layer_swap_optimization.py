@@ -643,6 +643,9 @@ def apply_diff_pair_layer_swaps(
                         if fan_layer != src_layer:
                             print(f"    Bare-pad target launch layer: {fan_layer} "
                                   f"(most open; src is {src_layer})")
+                if config.existing_vias_only:
+                    print(f"    Bare-pad target swap skipped for {pair_name}: existing-vias-only mode")
+                    continue
                 # The fan-out drops a through-via on each pad; don't let either
                 # barrel punch through another net's under-pad copper (issue #123).
                 # Check EACH via against the PARTNER pair-net too: a through-via

@@ -108,6 +108,7 @@ def batch_route_diff_pairs(input_file: str, output_file: str, net_names: List[st
                 clearance: float = 0.1,
                 via_size: float = 0.3,
                 via_drill: float = 0.2,
+                existing_vias_only: bool = False,
                 grid_step: float = defaults.GRID_STEP,
                 via_cost: int = defaults.VIA_COST,
                 max_iterations: int = defaults.MAX_ITERATIONS,
@@ -238,7 +239,8 @@ def batch_route_diff_pairs(input_file: str, output_file: str, net_names: List[st
     # Build config kwargs from common parameters plus diff-pair specific options
     config_kwargs = get_common_config_kwargs(
         track_width=track_width, clearance=clearance, via_size=via_size,
-        via_drill=via_drill, grid_step=grid_step, via_cost=via_cost,
+        via_drill=via_drill, existing_vias_only=existing_vias_only,
+        grid_step=grid_step, via_cost=via_cost,
         layers=layers, max_iterations=max_iterations,
         max_probe_iterations=max_probe_iterations, heuristic_weight=heuristic_weight,
         turn_cost=turn_cost, direction_preference_cost=direction_preference_cost,
@@ -900,6 +902,8 @@ Examples:
                         help="Via outer diameter in mm (default: 0.5)")
     parser.add_argument("--via-drill", type=float, default=0.3,
                         help="Via drill size in mm (default: 0.3)")
+    parser.add_argument("--existing-vias-only", action="store_true",
+                        help="Do not create new vias; only change layers at existing same-net vias or through-hole pads")
 
     # Router algorithm parameters
     parser.add_argument("--grid-step", type=float, default=0.1,
@@ -1090,6 +1094,7 @@ Examples:
                 clearance=args.clearance,
                 via_size=args.via_size,
                 via_drill=args.via_drill,
+                existing_vias_only=args.existing_vias_only,
                 grid_step=args.grid_step,
                 via_cost=args.via_cost,
                 max_iterations=args.max_iterations,

@@ -16,6 +16,7 @@ A fast Rust-accelerated A* autorouter for KiCad PCB files. Compatible with **KiC
 - **Grid-based A\* pathfinding** with Rust acceleration (~10x faster than Python)
 - **Octilinear routing** - Horizontal, vertical, and 45-degree diagonal moves
 - **Multi-layer routing** with automatic via insertion
+- **Existing-vias-only mode** - Optional mode that forbids new via creation and permits layer changes only at same-net vias or through-hole pads already present on the board. Enable with `--existing-vias-only` on routing, diff-pair, plane, repair, or fanout CLIs, or with the plugin Basic-tab "Existing vias only" checkbox.
 - **Differential pair routing** with pose-based A* and Dubins path heuristic for orientation-aware centerline routing
 - **Rip-up and reroute** - When routing fails, automatically rips up blocking routes and retries with progressive N+1 strategy (tries 1 blocker, then 2, up to configurable max). Re-analyzes blocking tracks after each failure for better recovery. Also triggers rip-up when quick probes detect blocking early, before attempting full routes. See [Rip-Up and Reroute](docs/rip-up-reroute.md) for details
 - **Ripped route corridor avoidance** - When a net is ripped up, soft penalties are applied to its former corridor. This encourages the current route to avoid that area, increasing the chance the ripped net can be successfully re-routed later.
@@ -108,7 +109,7 @@ After installation, restart your terminal or run `source ~/.cargo/env`, then:
 
 ```bash
 python build_router.py --from-source     # build locally instead of downloading
-python build_router.py --tag v0.15.0     # download a specific release
+python build_router.py --tag v0.16.0     # download a specific release
 python build_router.py --clean           # remove all build artifacts
 ```
 
@@ -361,6 +362,9 @@ python route.py kicad_files/input.kicad_pcb kicad_files/output.kicad_pcb --nets 
 
 # Route differential pairs (use route_diff.py)
 python route_diff.py kicad_files/input.kicad_pcb kicad_files/output.kicad_pcb --nets "*lvds*" --no-bga-zones
+
+# Restrict routing to pre-placed same-net vias/through-hole pads
+python route.py kicad_files/input.kicad_pcb kicad_files/output.kicad_pcb --nets "Net*" --existing-vias-only
 
 # Route with wider tracks for power nets
 python route.py kicad_files/input.kicad_pcb kicad_files/output.kicad_pcb --nets "Net*" \
